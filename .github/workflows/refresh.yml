@@ -20,12 +20,15 @@ name: Daily job refresh
 # for testing without waiting for the schedule.
 on:
   # AUTOMATIC DAILY RUNS ARE PAUSED (2026-10-09, at the owner's request): the
-  # job board now only updates when someone presses "Run workflow" on the
-  # Actions tab (or runs `gh workflow run refresh.yml`). To turn the daily
-  # run back on, uncomment the two lines below and push.
+  # job board now only updates when someone presses Refresh on the public
+  # site, clicks "Run workflow" on the Actions tab, or runs
+  # `gh workflow run refresh.yml`. To turn the daily run back on, uncomment
+  # the two lines below and push.
   # schedule:
   #   - cron: "0 6 * * *"  # 06:00 UTC daily
   workflow_dispatch: {}
+  repository_dispatch:
+    types: [refresh-jobs]
 
 # Needed to let this workflow push its own commit back to the repo.
 permissions:

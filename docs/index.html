@@ -23,6 +23,8 @@
     --accent: #0d6b5f;
     --accent-soft: #dff1ed;
     --accent-text: #ffffff;
+    --success: #1a7f4b;
+    --danger: #c23636;
     --gold: #9a6700;
     --gold-soft: #fbf0d4;
     --new-bg: #e8eefc;
@@ -42,6 +44,8 @@
       --accent: #4fc3ad;
       --accent-soft: #163a33;
       --accent-text: #07201b;
+      --success: #4cbf7d;
+      --danger: #e0645f;
       --gold: #e0b24d;
       --gold-soft: #382e14;
       --new-bg: #1c2744;
@@ -83,6 +87,39 @@
     padding: 6px 14px; font-size: 13px; color: var(--text-muted); box-shadow: var(--shadow);
   }
   .stat strong { color: var(--text); font-weight: 600; }
+
+  /* ---------------- Public-site refresh (GitHub Actions) ---------------- */
+  .header-actions { display: flex; gap: 8px; align-items: center; margin-top: 18px; flex-wrap: wrap; }
+  #refresh-btn {
+    background: var(--accent); color: var(--accent-text); border: none; border-radius: 10px;
+    padding: 9px 20px; font-size: 14px; font-weight: 600;
+  }
+  #refresh-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  #refresh-progress { display: none; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
+  #refresh-progress.visible { display: block; }
+  #refresh-progress[data-status="error"] { color: var(--danger); }
+  #refresh-progress[data-status="done"] { color: var(--success); }
+  #refresh-token-panel {
+    display: none; margin-top: 14px; padding: 14px 16px; max-width: 520px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); font-size: 13px; color: var(--text-muted);
+  }
+  #refresh-token-panel.visible { display: block; }
+  #refresh-token-panel p { margin: 0 0 10px; }
+  #refresh-token-input {
+    width: 100%; padding: 9px 12px; font-size: 14px; margin-bottom: 10px;
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+  .token-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #refresh-token-save {
+    background: var(--accent); color: var(--accent-text); border: none; border-radius: 10px;
+    padding: 8px 14px; font-size: 13px; font-weight: 600;
+  }
+  #refresh-token-clear {
+    background: none; border: none; color: var(--text-muted); font-size: 13px; padding: 0;
+    text-decoration: underline;
+  }
 
   /* ---------------- Search + filters ---------------- */
   .search-wrap { position: relative; }
@@ -253,6 +290,20 @@
       <span class="stat"><strong id="stat-total-active">0</strong> active jobs</span>
       <span class="stat">Last updated <strong id="stat-last-updated">never</strong></span>
     </div>
+    <div class="header-actions">
+      <button type="button" id="refresh-btn">Refresh</button>
+    </div>
+    <div id="refresh-progress" role="status"></div>
+    <div id="refresh-token-panel">
+      <p>This site is a static page. Refresh starts the GitHub Action that re-scrapes jobs and republishes the board. Paste a token with <strong>Actions: Read and write</strong> on <code>kdhond/london-early-careers-jobs</code>. It is stored in this browser only, never in the repo.</p>
+      <p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Create a fine-grained token</a>
+        · <a href="https://github.com/kdhond/london-early-careers-jobs/actions/workflows/refresh.yml" target="_blank" rel="noopener">Or run the workflow on GitHub</a></p>
+      <input type="password" id="refresh-token-input" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+      <div class="token-actions">
+        <button type="button" id="refresh-token-save">Save and refresh</button>
+        <button type="button" id="refresh-token-clear">Clear saved token</button>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -342,6 +393,7 @@ const state = {
   page: 1,
   pageSize: 50,
   expandedJobId: null,
+  refreshPollTimer: null,
 };
 
 // The "Sort by" menu choices, mapped onto the column + direction used by the sorter below.
@@ -386,6 +438,12 @@ function savePreference(key, value) {
 }
 
 const appliedJobIds = loadAppliedJobIds();
+
+const GITHUB_REPO = "kdhond/london-early-careers-jobs";
+const WORKFLOW_FILE = "refresh.yml";
+const GITHUB_TOKEN_KEY = "githubActionsPat";
+const ACTIONS_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/${WORKFLOW_FILE}`;
+const GH_API = `https://api.github.com/repos/${GITHUB_REPO}`;
 
 /* =========================================================================
    Small formatting helpers
@@ -450,10 +508,12 @@ function escapeHtml(str) {
    Loading data — a single static file, no live backend: everything loads
    once and filters/sorts client-side.
    ========================================================================= */
-async function loadData() {
-  const res = await fetch("data/jobs.json");
+async function loadData({ bustCache = false } = {}) {
+  const url = bustCache ? `data/jobs.json?t=${Date.now()}` : "data/jobs.json";
+  const res = await fetch(url, { cache: bustCache ? "no-store" : "default" });
+  if (!res.ok) throw new Error(`Could not load jobs.json (${res.status})`);
   const payload = await res.json();
-  state.allJobs = payload.jobs;
+  state.allJobs = payload.jobs || [];
   state.generatedAt = payload.generated_at;
 
   computeStats();
@@ -614,7 +674,7 @@ function renderTable() {
     pagination.style.display = "none";
     resultsCount.textContent = "";
     stateMessage.style.display = "block";
-    stateMessage.innerHTML = `<h2>No jobs yet</h2><p>The daily refresh hasn't run yet — check back soon.</p>`;
+    stateMessage.innerHTML = `<h2>No jobs yet</h2><p>Press <strong>Refresh</strong> above to scrape jobs and rebuild this page.</p>`;
     return;
   }
 
@@ -799,6 +859,142 @@ function renderDetails(job) {
 }
 
 /* =========================================================================
+   Refresh button — kicks off the GitHub Actions workflow, then waits
+   until docs/data/jobs.json is rebuilt and GitHub Pages serves it.
+   ========================================================================= */
+function loadGithubToken() {
+  try {
+    return localStorage.getItem(GITHUB_TOKEN_KEY) || "";
+  } catch (e) {
+    return "";
+  }
+}
+function saveGithubToken(token) {
+  try {
+    if (token) localStorage.setItem(GITHUB_TOKEN_KEY, token);
+    else localStorage.removeItem(GITHUB_TOKEN_KEY);
+  } catch (e) { /* ignore */ }
+}
+
+function setRefreshProgress(message, status) {
+  const el = document.getElementById("refresh-progress");
+  el.textContent = message;
+  el.classList.toggle("visible", Boolean(message));
+  el.dataset.status = status || "";
+}
+
+function setRefreshBusy(busy) {
+  document.getElementById("refresh-btn").disabled = busy;
+}
+
+function ghHeaders(token) {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+}
+
+async function startRefresh() {
+  const token = loadGithubToken();
+  if (!token) {
+    document.getElementById("refresh-token-panel").classList.add("visible");
+    setRefreshProgress("Need a GitHub token once, or run the workflow on GitHub.", "");
+    return;
+  }
+
+  setRefreshBusy(true);
+  document.getElementById("refresh-token-panel").classList.remove("visible");
+  const previousGeneratedAt = state.generatedAt;
+  const dispatchedAt = Date.now();
+
+  try {
+    const res = await fetch(`${GH_API}/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
+      method: "POST",
+      headers: { ...ghHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: "main" }),
+    });
+    if (res.status === 401 || res.status === 403) {
+      document.getElementById("refresh-token-panel").classList.add("visible");
+      setRefreshProgress("GitHub rejected the token. Paste a new one with Actions write access.", "error");
+      setRefreshBusy(false);
+      return;
+    }
+    if (!res.ok && res.status !== 204) {
+      const body = await res.text();
+      throw new Error(body || `GitHub returned ${res.status}`);
+    }
+  } catch (e) {
+    setRefreshProgress(`Could not start refresh: ${e.message}`, "error");
+    setRefreshBusy(false);
+    return;
+  }
+
+  setRefreshProgress("Refresh started. Waiting for GitHub Actions…");
+  pollUntilJobsUpdate(token, previousGeneratedAt, dispatchedAt);
+}
+
+async function pollUntilJobsUpdate(token, previousGeneratedAt, dispatchedAt) {
+  if (state.refreshPollTimer) clearInterval(state.refreshPollTimer);
+
+  const deadline = Date.now() + 12 * 60 * 1000;
+  let runConclusion = null;
+
+  state.refreshPollTimer = setInterval(async () => {
+    if (Date.now() > deadline) {
+      clearInterval(state.refreshPollTimer);
+      state.refreshPollTimer = null;
+      setRefreshBusy(false);
+      setRefreshProgress("Timed out waiting for the refresh. Check the Actions tab.", "error");
+      return;
+    }
+
+    try {
+      if (!runConclusion) {
+        const runsRes = await fetch(
+          `${GH_API}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=5`,
+          { headers: ghHeaders(token) }
+        );
+        if (runsRes.ok) {
+          const data = await runsRes.json();
+          const run = (data.workflow_runs || []).find(
+            (r) => new Date(r.created_at).getTime() >= dispatchedAt - 15000
+          );
+          if (run) {
+            if (run.status !== "completed") {
+              setRefreshProgress(`GitHub Actions: ${run.status.replaceAll("_", " ")}…`);
+              return;
+            }
+            runConclusion = run.conclusion;
+            if (run.conclusion !== "success") {
+              clearInterval(state.refreshPollTimer);
+              state.refreshPollTimer = null;
+              setRefreshBusy(false);
+              setRefreshProgress(
+                `Refresh failed (${run.conclusion}). See ${ACTIONS_URL}`,
+                "error"
+              );
+              return;
+            }
+            setRefreshProgress("Scrape finished. Waiting for GitHub Pages to publish…");
+          }
+        }
+      }
+
+      await loadData({ bustCache: true });
+      if (state.generatedAt && state.generatedAt !== previousGeneratedAt) {
+        clearInterval(state.refreshPollTimer);
+        state.refreshPollTimer = null;
+        setRefreshBusy(false);
+        setRefreshProgress("Board updated.", "done");
+      }
+    } catch (e) {
+      // jobs.json may 404 briefly during the Pages rebuild — keep waiting
+    }
+  }, 8000);
+}
+
+/* =========================================================================
    URL state (category chip, a "?c=" style deep link)
    ========================================================================= */
 function updateUrlFromState() {
@@ -909,6 +1105,24 @@ function initFilterControls() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
+  document.getElementById("refresh-btn").addEventListener("click", () => startRefresh());
+  document.getElementById("refresh-token-save").addEventListener("click", () => {
+    const token = document.getElementById("refresh-token-input").value.trim();
+    if (!token) {
+      setRefreshProgress("Paste a token first, or run the workflow on GitHub.", "error");
+      return;
+    }
+    saveGithubToken(token);
+    document.getElementById("refresh-token-input").value = "";
+    document.getElementById("refresh-token-panel").classList.remove("visible");
+    startRefresh();
+  });
+  document.getElementById("refresh-token-clear").addEventListener("click", () => {
+    saveGithubToken("");
+    document.getElementById("refresh-token-input").value = "";
+    setRefreshProgress("Saved token cleared.", "");
+  });
+
   // Clicking anywhere outside an open apply-links menu closes it.
   document.addEventListener("click", () => {
     document.querySelectorAll(".apply-menu-list.open").forEach((el) => el.classList.remove("open"));
@@ -921,7 +1135,12 @@ function initFilterControls() {
 async function init() {
   readStateFromUrl();
   initFilterControls();
-  await loadData();
+  try {
+    await loadData();
+  } catch (e) {
+    state.allJobs = [];
+    applyFiltersAndRender();
+  }
 
   if (state.pendingCategorySlug) {
     const match = state.categories.find((c) => slugify(c.name) === state.pendingCategorySlug);
