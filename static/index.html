@@ -439,6 +439,15 @@ function relativeTime(isoDate) {
   return `${diffDay}d ago`;
 }
 
+// "12 Dec 2026, 13:20 (2h ago)" — absolute local time plus the relative age.
+function formatTimestamp(isoDate) {
+  if (!isoDate) return "unknown";
+  const d = new Date(isoDate);
+  if (isNaN(d)) return "unknown";
+  const abs = d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return `${abs} (${relativeTime(isoDate)})`;
+}
+
 function formatSalary(job) {
   if (job.salary_min && job.salary_max) {
     if (job.salary_min === job.salary_max) return `£${Math.round(job.salary_min).toLocaleString()}`;
@@ -487,7 +496,7 @@ async function loadStats() {
 
   document.getElementById("stat-new-today").textContent = stats.new_today;
   document.getElementById("stat-total-active").textContent = Number(stats.total_active).toLocaleString();
-  document.getElementById("stat-last-updated").textContent = relativeTime(stats.last_updated);
+  document.getElementById("stat-last-updated").textContent = formatTimestamp(stats.last_updated);
 
   renderCategoryTabs();
   renderApifyStatus(stats.apify);
