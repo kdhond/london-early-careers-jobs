@@ -519,7 +519,7 @@ function escapeHtml(str) {
    ========================================================================= */
 async function loadData({ bustCache = false } = {}) {
   const url = bustCache ? `data/jobs.json?t=${Date.now()}` : "data/jobs.json";
-  const res = await fetch(url, { cache: bustCache ? "no-store" : "default" });
+  const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error(`Could not load jobs.json (${res.status})`);
   const payload = await res.json();
   state.allJobs = payload.jobs || [];
